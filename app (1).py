@@ -77,33 +77,33 @@ reverse_map = {v: k for k, v in display_names.items()}
 selected_raw = [reverse_map[name] for name in selected_display]
 
 input_vec = pd.DataFrame(0, index=[0], columns=all_symptoms)
-    for s in selected_raw:
-        if s in input_vec.columns:
-            input_vec.at[0, s] = 1
-    for s in selected_raw:
+for s in selected_raw:
+    if s in input_vec.columns:
         input_vec.at[0, s] = 1
+for s in selected_raw:
+    input_vec.at[0, s] = 1
 
-    proba = clf.predict_proba(input_vec)[0]
-    classes = clf.classes_
-    top_idx = np.argsort(proba)[::-1][:3]
-    best_disease = classes[top_idx[0]]
-    best_conf = proba[top_idx[0]] * 100
+proba = clf.predict_proba(input_vec)[0]
+classes = clf.classes_
+top_idx = np.argsort(proba)[::-1][:3]
+best_disease = classes[top_idx[0]]
+best_conf = proba[top_idx[0]] * 100
 
-    st.success(f"### 🏥 Predicted Disease: **{best_disease}** (Confidence: {best_conf:.1f}%)")
+st.success(f"### 🏥 Predicted Disease: **{best_disease}** (Confidence: {best_conf:.1f}%)")
 
-    # Show Description
-    desc_row = desc_df[desc_df["Disease"].str.strip().str.lower() == best_disease.lower()]
-    if not desc_row.empty:
-        st.info(f"**About {best_disease}:** {desc_row.iloc[0]['Description']}")
+# Show Description
+desc_row = desc_df[desc_df["Disease"].str.strip().str.lower() == best_disease.lower()]
+if not desc_row.empty:
+    st.info(f"**About {best_disease}:** {desc_row.iloc[0]['Description']}")
 
     # Show Precautions
-    prec_row = prec_df[prec_df["Disease"].str.strip().str.lower() == best_disease.lower()]
-    if not prec_row.empty:
-        st.markdown("**Recommended Precautions:**")
-        for col in ["Precaution_1", "Precaution_2", "Precaution_3", "Precaution_4"]:
-            val = prec_row.iloc[0].get(col)
-            if pd.notna(val) and str(val).strip():
-                st.write(f"- {str(val).strip().capitalize()}")
+prec_row = prec_df[prec_df["Disease"].str.strip().str.lower() == best_disease.lower()]
+if not prec_row.empty:
+    st.markdown("**Recommended Precautions:**")
+    for col in ["Precaution_1", "Precaution_2", "Precaution_3", "Precaution_4"]:
+         val = prec_row.iloc[0].get(col)
+         if pd.notna(val) and str(val).strip():
+             st.write(f"- {str(val).strip().capitalize()}")
 
     # Show Top 3 Matches
     with st.expander("📊 See Top 3 Possible Matches"):

@@ -22,14 +22,13 @@ def load_and_prepare_data():
     prec_df = pd.read_csv(os.path.join(path, "symptom_precaution.csv"))
 
     # Clean whitespace & underscores in symptom names
-    symptom_cols = [c for c in df.columns if c.startswith("Symptom")]
     for col in symptom_cols:
-        df[col] = df[col].astype(str).str.strip().str.replace(" ", "_")
+        df[col] = df[col].fillna("").astype(str).str.strip().str.replace(" ", "_")
 
     # Collect all unique valid symptoms
     all_symptoms = sorted({
-    str(s) for col in symptom_cols for s in df[col].dropna().unique()
-    if str(s) not in ("nan", "None", "")
+        s for col in symptom_cols for s in df[col].unique()
+        if s not in ("nan", "None", "")
     })
 
     # One-hot encode symptoms into binary matrix (1 = present, 0 = absent)
@@ -77,8 +76,10 @@ selected_display = st.multiselect(
 reverse_map = {v: k for k, v in display_names.items()}
 selected_raw = [reverse_map[name] for name in selected_display]
 
-if st.button("🔍 Predict Disease", type="primary") and selected_raw:
-    input_vec = pd.DataFrame(0, index=[0], columns=all_symptoms)
+input_vec = pd.DataFrame(0, index=[0], columns=all_symptoms)
+    for s in selected_raw:
+        if s in input_vec.columns:
+            input_vec.at[0, s] = 1
     for s in selected_raw:
         input_vec.at[0, s] = 1
 

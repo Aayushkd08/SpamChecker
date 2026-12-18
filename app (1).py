@@ -28,8 +28,8 @@ def load_and_prepare_data():
 
     # Collect all unique valid symptoms
     all_symptoms = sorted({
-        s for col in symptom_cols for s in df[col].unique()
-        if s not in ("nan", "None", "")
+    str(s) for col in symptom_cols for s in df[col].dropna().unique()
+    if str(s) not in ("nan", "None", "")
     })
 
     # One-hot encode symptoms into binary matrix (1 = present, 0 = absent)

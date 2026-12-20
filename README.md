@@ -1,46 +1,98 @@
-AI Spam Detector
+# AI Spam Detector
 
-A Streamlit web app that classifies an SMS or email as Spam or Safe (Ham) and explains why. Built with Python, scikit-learn (TF-IDF + Multinomial Naive Bayes), Pandas, Matplotlib and Streamlit.
+An interactive **Streamlit** application that classifies English SMS and email messages as **Spam** or **Safe (Ham)** using a **TF-IDF + Multinomial Naive Bayes** pipeline. Beyond binary verdicts, the app exposes token-level log-ratio contributions, safe HTML trigger highlighting, heuristic red-flag badges, an adjustable decision threshold with a circular spam gauge, confidence-sampled example chips, held-out evaluation charts, deduplicated session history with CSV export, and persistent user-feedback logging.
 
-Features
-Live Analyzer: paste a message and get a spam probability, a circular gauge with your threshold marked, and a Spam/Safe verdict.
-Explainability: trigger words highlighted in the message, plus a chart of each word's real contribution (TF-IDF weight × spam log-ratio).
-Red-flag chips: quick heuristics for links, phone numbers, money amounts, urgency wording, ALL-CAPS and exclamation marks. They are shown for context and do not change the score.
-Example chips: click a spam-like or safe example to load and analyze it instantly; shuffle for new ones.
-Model Insights: accuracy, precision, recall, F1, confusion matrix, top spam terms, and a threshold-tuning chart showing precision/recall as the sidebar slider moves.
-Session History: de-duplicated checks (with a counter) and CSV export.
-Themes: Amber Defense (dark), Ocean Blue (dark) and Daylight (light), switchable in the sidebar.
-Feedback: 👍/👎 ratings are logged to data/feedback.csv for later review or retraining.
-Quick start
-bash
+---
+
+## Table of Contents
+
+- [Features & Workflows](#features--workflows)
+- [Architecture & Data Pipeline](#architecture--data-pipeline)
+- [Module-by-Module Reference](#module-by-module-reference)
+- [Project Layout](#project-layout)
+- [Setup & Installation](#setup--installation)
+- [Running & Testing](#running--testing)
+- [Configuration Reference](#configuration-reference)
+- [Data & Persistence Schema](#data--persistence-schema)
+- [Limitations, Edge Cases & Security Notes](#limitations-edge-cases--security-notes)
+
+---
+
+## Features & Workflows
+
+### 1. Live Analyzer (`app.py`, `explain.py`, `examples.py`)
+- **Verified Example Chips:** Samples `N_CHIPS` (4) spam and safe candidates from `SPAM_EXAMPLES` and `SAFE_EXAMPLES` using `sample_verified()` against `EXAMPLE_MIN_CONF` (0.75), falling back to highest-probability candidates if fewer pass. Clicking a chip sets `st.session_state.msg`, resets the pill widget so it can be re-clicked, and immediately runs analysis.
+- **Custom Input & Guardrails:** Accepts up to `MAX_MESSAGE_CHARS` (5,000) characters; trims whitespace and warns if empty.
+- **Verdict & Gauge:** Compares `spam_prob / 100` against the sidebar threshold slider (`0.20`–`0.90`, step `0.05`, default `0.50`), rendering a verdict banner, radial gauge with threshold tick rotation, and KPI cards (`Verdict`, `Spam Probability`, `Safe Probability`).
+- **Token-Level Explainability:** Computes per-term contributions via `message_contributions()`, splits non-overlapping spam (`s > 0`) and safe (`s < 0`) triggers via `split_triggers()`, highlights raw text with `highlight_message()` (preserving contractions and bigram components), and plots a horizontal bar chart (`contribution_chart()`).
+- **Heuristic Red Flags:** `red_flags()` checks for links/domains (`URL_RE`), phone numbers (`PHONE_RE`), currency/amounts (`CURRENCY_RE`), urgency terms (`URGENCY_RE`), ALL-CAPS ratios, and exclamation counts. These chips are strictly informational and do not alter the model probability.
+- **Feedback Ratings:** `👍` / `👎` buttons update session feedback counters once per result (`res["rated"]`) and log to `data/feedback.csv`.
+
+### 2. Model Insights (`app.py`, `model.py`, `explain.py`, `charts.py`)
+- **Held-Out Metrics:** Displays Accuracy, Precision, Recall, and F1-Score computed on the stratified test split (`test_size`).
+- **Interactive Threshold Tuning:** Recomputes Precision, Recall, and F1 at the current slider threshold via `metrics_at()` (NaN-safe via `fmt_pct()`) and plots the `0.05`–`0.95` sweep with `threshold_chart()`.
+- **Diagnostics & Vocabulary:** Renders a confusion matrix (`confusion_matrix_chart()`) and global top spam terms (`top_spam_terms()` + `top_terms_chart()`) after filtering dataset artifacts in `BLOCKED_TERMS`.
+
+### 3. Session History (`app.py`)
+- Stores checks newest-first in `st.session_state.history`.
+- Re-analyzing an identical message increments `Checks` and moves the entry to the top instead of duplicating rows.
+- Columns: `Time` (`%H:%M:%S`), `Verdict`, `Spam %`, `Checks`, `Message`.
+- Supports UTF-8 CSV download (`spam_check_history.csv`).
+
+---
+
+## Architecture & Data Pipeline
+
+1. **Ingestion & Deduplication (`model.py:load_data`)**
+   - Downloads `uciml/sms-spam-collection-dataset` (`spam.csv`, `latin-1`, columns `v1`/`v2`, mapped `ham -> 0`, `spam -> 1`).
+   - Downloads `venky73/spam-mails-dataset` (`spam_ham_dataset.csv`, columns `label_num`/`text`).
+   - Concatenates both frames, drops null `message` values, and deduplicates on `message`.
+2. **Evaluation Split & Dual Fit (`model.py:train_model`, cached with `@st.cache_resource`)**
+   - Splits deduplicated data with `train_test_split(..., test_size=0.2, random_state=42, stratify=df["label_num"])`.
+   - Fits an evaluation `TfidfVectorizer` + `MultinomialNB` on `X_train` to capture held-out metrics, confusion matrix, `y_test`, and `test_probs`.
+   - Refits a second `TfidfVectorizer` + `MultinomialNB` on **all** deduplicated rows and returns a `TrainedModel(model, vectorizer, total_rows, metrics)` namedtuple for live inference.
+3. **Inference & Explainability (`explain.py`)**
+   - Zero Streamlit dependency so scoring, highlighting, heuristics, sampling, and threshold math can be tested directly with `pytest`.
+
+---
+
+## Module-by-Module Reference
+
+| File | Key Symbols | Responsibilities |
+|---|---|---|
+| `app.py` | `new_chips`, `chip_labels`, `add_to_history`, `run_analysis`, `rate`, `gauge_html`, `kpi_card` | UI layout, callbacks, session state, sidebar controls, three tabs, CSV export |
+| `config.py` | `BASE_DIR`, `CSS_PATH`, `FEEDBACK_PATH`, `BLOCKED_TERMS` | Paths, Kaggle dataset slugs, TF-IDF/split constants, UI limits, heuristic thresholds |
+| `model.py` | `TrainedModel`, `load_data`, `train_model` | Dataset download/merge, stratified evaluation, cached full-dataset refit |
+| `explain.py` | `log_ratio`, `message_contributions`, `split_triggers`, `red_flags`, `highlight_message`, `analyze_message`, `pick_verified_example`, `sample_verified`, `top_spam_terms`, `metrics_at`, `threshold_curve` | Pure-Python scoring, explainability, HTML highlighting, heuristics, evaluation curves |
+| `charts.py` | `contribution_chart`, `confusion_matrix_chart`, `top_terms_chart`, `threshold_chart` | Theme-aware Matplotlib figure builders (`_style` applies `bg`, `panel`, `soft`, `spine`) |
+| `examples.py` | `SPAM_EXAMPLES`, `SAFE_EXAMPLES` | 30 spam and 30 safe test messages |
+| `storage.py` | `FIELDS`, `log_feedback` | Creates `data/` if needed and appends CSV feedback rows |
+| `pytest.ini` | `[pytest]` | Sets `pythonpath = .` and `testpaths = tests` |
+| `requirements.txt` | — | `streamlit>=1.44`, `pandas`, `scikit-learn`, `matplotlib`, `kagglehub`, `pytest` |
+
+---
+
+## Project Layout
+
+- `app.py` — Streamlit application entry point (provided)
+- `charts.py` — Matplotlib visualization helpers (provided)
+- `config.py` — Central configuration constants (provided)
+- `examples.py` — Quick-test spam and safe message pools (provided)
+- `explain.py` — Explainability, red-flag heuristics, and threshold metrics (provided)
+- `model.py` — Dataset loading, training, and evaluation (provided)
+- `pytest.ini` — Pytest configuration (provided)
+- `README.md` — Concise project overview (provided)
+- `requirements.txt` — Python dependencies (provided)
+- `storage.py` — Feedback CSV logger (provided)
+- `styles.css` — Referenced stylesheet; **not included in provided context**
+- `themes.py` — Referenced theme registry (`THEMES`, `build_css`); **not included in provided context**
+- `tests/test_app_smoke.py`, `tests/test_explain.py`, `tests/test_themes.py` — Referenced test suite; **not included in provided context**
+
+---
+
+## Setup & Installation
+
+```bash
+python -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-streamlit run app.py
-
-The first launch downloads two Kaggle datasets with kagglehub and trains the model (a spinner is shown). You need Kaggle credentials configured (KAGGLE_USERNAME / KAGGLE_KEY environment variables or ~/.kaggle/kaggle.json). Requires Python 3.9+ and Streamlit 1.44+.
-
-How it works
-Data: the SMS Spam Collection and a Spam Mails (email) dataset are merged and de-duplicated.
-Evaluation: a stratified 80/20 split gives the held-out metrics shown in the app.
-Final model: refit on all rows, using TF-IDF (1-2 grams, 5,000 features) and Multinomial Naive Bayes.
-Explanation: for each term in your message, contribution = TF-IDF weight × (log P(term|spam) − log P(term|ham)).
-Project layout
-File	Purpose
-app.py	Streamlit UI, session state and callbacks
-config.py	All tunable constants (datasets, model settings, limits, heuristics)
-model.py	Dataset loading, training, held-out evaluation
-explain.py	Contributions, triggers, highlighting, red flags, threshold metrics (no Streamlit, fully testable)
-charts.py	Matplotlib figures, themed
-themes.py	The three colour themes and the CSS-variable builder
-styles.css	Shared stylesheet driven by the theme variables
-storage.py	Feedback logging to data/feedback.csv
-examples.py	Quick-test sample messages
-tests/	pytest suite, including a headless app smoke test (no Kaggle download needed)
-Tests
-bash
-pytest
-Limitations
-English only. Hinglish or Kannada text will be classified unreliably, and the app warns when none of a message's words are in the model's vocabulary.
-The SMS and email datasets differ a lot in style, so one shared model is a compromise.
-"Feedback agreement" is the share of 👍 ratings from a handful of clicks, not a true accuracy.
-data/feedback.csv is lost on hosts with an ephemeral disk (for example Streamlit Cloud).
-Streamlit's own widgets (dataframes, dropdown menus) follow Streamlit's light/dark setting, not the app theme. With Daylight, choose Light under the ⋮ menu → Settings for a fully matching look.

@@ -129,3 +129,40 @@ def top_spam_terms(model, vectorizer, n: int = config.TOP_GLOBAL_TERMS):
     ]
     top = sorted(clean, key=lambda i: ratio[i])[-n:]
     return [str(names[i]) for i in top], ratio[top]
+
+
+def sample_verified(candidates, target_class, model, vectorizer, k=config.N_CHIPS,
+                    min_conf=config.EXAMPLE_MIN_CONF):
+    """k distinct examples the model is confident about (topped up with the next most confident)."""
+    col = list(model.classes_).index(target_class)
+    probs = model.predict_proba(vectorizer.transform(candidates))[:, col]
+    valid = [c for c, p in zip(candidates, probs) if p >= min_conf]
+    chosen = random.sample(valid, min(k, len(valid)))
+    if len(chosen) < k:
+        ranked = [candidates[i] for i in np.argsort(-probs) if candidates[i] not in chosen]
+        chosen += ranked[: k - len(chosen)]
+    return chosen
+
+
+def metrics_at(y_true, probs, threshold: float):
+    """(precision, recall, f1) at one threshold; NaN where undefined (e.g. nothing flagged)."""
+    y = np.asarray(y_true).astype(bool)
+    pred = np.asarray(probs) >= threshold
+    tp = int((pred & y).sum())
+    fp = int((pred & ~y).sum())
+    fn = int((~pred & y).sum())
+    precision = tp / (tp + fp) if tp + fp else float("nan")
+    recall = tp / (tp + fn) if tp + fn else float("nan")
+    f1 = 2 * tp / (2 * tp + fp + fn) if tp else (0.0 if tp + fp + fn else float("nan"))
+    return precision, recall, f1
+
+
+def threshold_curve(y_true, probs, thresholds=None) -> dict:
+    thresholds = np.arange(0.05, 0.951, 0.05) if thresholds is None else np.asarray(thresholds)
+    rows = [metrics_at(y_true, probs, t) for t in thresholds]
+    return {
+        "thresholds": thresholds,
+        "precision": [r[0] for r in rows],
+        "recall": [r[1] for r in rows],
+        "f1": [r[2] for r in rows],
+    }

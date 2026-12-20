@@ -16,8 +16,11 @@ TEST_SIZE = 0.2
 RANDOM_STATE = 42
 
 # --- UI behaviour ---
+DEFAULT_THEME = "Amber Defense"
 DEFAULT_THRESHOLD = 0.50
 EXAMPLE_MIN_CONF = 0.75        # confidence a quick example must reach to be "verified"
+N_CHIPS = 4                    # example chips shown per group (spam / safe)
+CHIP_LABEL_CHARS = 34          # characters of the message shown on a chip
 MAX_MESSAGE_CHARS = 5000       # input guardrail
 TOP_TRIGGER_WORDS = 6          # spam / safe triggers listed per message
 TOP_CHART_WORDS = 5            # bars in the per-message impact chart
@@ -30,15 +33,3 @@ EXCLAMATION_MIN = 2
 
 # --- Tokens hidden from the global chart (dataset artefacts) ---
 BLOCKED_TERMS = {"viagra", "cialis", "paliourg", "biz", "150p", "2004", "cs", "tone"}
-
-# --- Chart colours (match styles.css) ---
-COLORS = {
-    "bg": "#0D0B07",
-    "panel": "#14110C",
-    "spine": "#3d3119",
-    "text": "#e7e5e4",
-    "title": "#FAFAFA",
-    "muted": "#a8a29e",
-    "spam": "#F59E0B",
-    "safe": "#4ADE80",
-}

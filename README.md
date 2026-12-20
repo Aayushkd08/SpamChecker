@@ -1,7 +1,8 @@
 # AI Spam Detector
 
 Streamlit app that classifies SMS/email text as Spam or Safe (Ham) using TF-IDF + Multinomial Naive Bayes,
-with word-level explanations and red-flag heuristics.
+with word-level explanations, red-flag heuristics, a circular spam gauge, clickable example chips,
+a threshold-tuning chart and selectable themes.
 
 ## Run
 ```bash
@@ -20,7 +21,8 @@ streamlit run app.py
 | `charts.py` | Matplotlib figures |
 | `storage.py` | Feedback logging to `data/feedback.csv` |
 | `examples.py` | Quick-test messages |
-| `styles.css` | "Amber Defense" theme |
+| `themes.py` | Three colour themes (Amber Defense, Ocean Blue, Daylight) and CSS-variable builder |
+| `styles.css` | Shared stylesheet driven by the theme variables |
 | `tests/` | `pytest` unit tests (no Kaggle download needed) |
 
 ## Test
@@ -29,6 +31,8 @@ pytest
 ```
 
 ## Notes
+- Streamlit's own widgets (dataframes, dropdown menus) follow Streamlit's light/dark setting, not the app theme.
+  With the Daylight theme, choose Light in the ⋮ menu → Settings for a fully matching look.
 - English text only; Hinglish/Kannada input will be classified unreliably.
 - "Feedback agreement" is the share of 👍 clicks, not a true accuracy. Wrong predictions are logged to
   `data/feedback.csv` so they can be reviewed or used for retraining.

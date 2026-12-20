@@ -60,7 +60,9 @@ def train_model() -> TrainedModel:
 
     vec = _new_vectorizer()
     eval_model = MultinomialNB().fit(vec.fit_transform(X_train), y_train)
-    y_pred = eval_model.predict(vec.transform(X_test))
+    X_test_vec = vec.transform(X_test)
+    y_pred = eval_model.predict(X_test_vec)
+    test_probs = eval_model.predict_proba(X_test_vec)[:, list(eval_model.classes_).index(1)]
 
     metrics = {
         "accuracy": accuracy_score(y_test, y_pred) * 100,
@@ -69,6 +71,8 @@ def train_model() -> TrainedModel:
         "f1": f1_score(y_test, y_pred) * 100,
         "cm": confusion_matrix(y_test, y_pred),
         "test_size": len(y_test),
+        "y_test": y_test.to_numpy(),      # kept for the threshold-tuning chart
+        "test_probs": test_probs,
     }
 
     # Refit on all deduplicated rows for live inference

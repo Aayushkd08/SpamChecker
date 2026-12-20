@@ -9,25 +9,50 @@ import matplotlib.pyplot as plt
 import streamlit as st
 
 import config
-from charts import confusion_matrix_chart, contribution_chart, top_terms_chart
+from charts import confusion_matrix_chart, contribution_chart, threshold_chart, top_terms_chart
 from examples import SAFE_EXAMPLES, SPAM_EXAMPLES
 from explain import (
     analyze_message,
     highlight_message,
-    pick_verified_example,
+    metrics_at,
+    sample_verified,
     split_triggers,
+    threshold_curve,
     top_spam_terms,
 )
 from model import train_model
 from storage import log_feedback
+from themes import THEMES, build_css
 
 st.set_page_config(page_title="AI Spam Detector", page_icon=":material/shield:", layout="wide")
-st.markdown(f"<style>{config.CSS_PATH.read_text(encoding='utf-8')}</style>", unsafe_allow_html=True)
+
+theme_name = st.session_state.get("theme", config.DEFAULT_THEME)
+theme = THEMES[theme_name]
+st.markdown(build_css(theme_name), unsafe_allow_html=True)
 
 bundle = train_model()
 metrics = bundle.metrics
 
-# ------------------------------------------------------------------ session state
+
+# ------------------------------------------------------------------ helpers
+def new_chips() -> dict:
+    b = train_model()
+    return {
+        "spam": sample_verified(SPAM_EXAMPLES, 1, b.model, b.vectorizer, config.N_CHIPS, config.EXAMPLE_MIN_CONF),
+        "safe": sample_verified(SAFE_EXAMPLES, 0, b.model, b.vectorizer, config.N_CHIPS, config.EXAMPLE_MIN_CONF),
+    }
+
+
+def chip_labels(kind: str) -> dict:
+    """{chip label: full message} for the current chip set."""
+    icon = "🚨" if kind == "spam" else "✅"
+    out = {}
+    for text in st.session_state.chips[kind]:
+        short = text if len(text) <= config.CHIP_LABEL_CHARS else text[: config.CHIP_LABEL_CHARS].rstrip() + "…"
+        out[f"{icon} {short}"] = text
+    return out
+
+
 for key, default in {
     "msg": "",
     "history": [],
@@ -35,9 +60,10 @@ for key, default in {
     "feedback": {"correct": 0, "wrong": 0},
 }.items():
     st.session_state.setdefault(key, default)
+if "chips" not in st.session_state:
+    st.session_state.chips = new_chips()
 
 
-# ------------------------------------------------------------------ callbacks
 def threshold() -> float:
     return st.session_state.get("spam_threshold_slider", config.DEFAULT_THRESHOLD)
 
@@ -46,6 +72,7 @@ def label_for(spam_prob: float) -> str:
     return "SPAM" if spam_prob / 100 >= threshold() else "SAFE"
 
 
+# ------------------------------------------------------------------ callbacks
 def add_to_history(result: dict) -> None:
     """Newest first; re-checking the same message bumps its counter instead of adding a duplicate."""
     hist = st.session_state.history
@@ -79,12 +106,17 @@ def analyze_clicked() -> None:
     run_analysis(st.session_state.msg)
 
 
-def example_clicked(examples: list, target_class: int) -> None:
-    b = train_model()
-    st.session_state.msg = pick_verified_example(
-        examples, target_class, b.model, b.vectorizer, config.EXAMPLE_MIN_CONF
-    )
-    run_analysis(st.session_state.msg)  # auto-analyze
+def chip_clicked(widget_key: str, kind: str) -> None:
+    label = st.session_state.get(widget_key)
+    st.session_state[widget_key] = None          # reset so the same chip can be clicked again
+    text = chip_labels(kind).get(label)
+    if text:
+        st.session_state.msg = text
+        run_analysis(text)                       # auto-analyze
+
+
+def shuffle_chips() -> None:
+    st.session_state.chips = new_chips()
 
 
 def clear_clicked() -> None:
@@ -105,12 +137,28 @@ def rate(correct: bool) -> None:
     log_feedback(res["text"], res["spam_prob"], label_for(res["spam_prob"]), correct)
 
 
+# ------------------------------------------------------------------ render helpers
 def kpi_card(css_class: str, label: str, value: str, color: str = "") -> str:
     style = f' style="color:{color};"' if color else ""
     return (
         f'<div class="{css_class}"><div class="metric-label">{label}</div>'
         f'<div class="metric-value"{style}>{value}</div></div>'
     )
+
+
+def gauge_html(spam_prob: float, thr: float, color: str, rgb: str) -> str:
+    return (
+        '<div class="gauge-wrap">'
+        f'<div class="gauge" style="--p:{spam_prob:.1f};--gauge:{color};--gauge-rgb:{rgb};">'
+        f'<div class="gauge-tick" style="transform:rotate({thr * 360:.1f}deg);"></div>'
+        f'<div class="gauge-inner"><div class="gauge-value">{spam_prob:.0f}%</div>'
+        '<div class="gauge-label">spam score</div></div></div>'
+        f'<div class="gauge-caption">Tick marks your {thr:.0%} threshold</div></div>'
+    )
+
+
+def fmt_pct(x: float) -> str:
+    return "n/a" if x != x else f"{x * 100:.1f}%"   # NaN-safe
 
 
 def show_fig(fig) -> None:
@@ -121,6 +169,13 @@ def show_fig(fig) -> None:
 # ------------------------------------------------------------------ sidebar
 with st.sidebar:
     st.markdown("### :material/shield: AI Spam Detector")
+    st.selectbox(
+        "Theme",
+        list(THEMES),
+        index=list(THEMES).index(config.DEFAULT_THEME),
+        key="theme",
+        help="Dataframes and dropdown menus follow Streamlit's own light/dark setting (⋮ menu → Settings).",
+    )
     st.markdown(
         f"""
 - **Algorithm:** Multinomial Naive Bayes
@@ -137,7 +192,8 @@ with st.sidebar:
         max_value=0.90,
         value=config.DEFAULT_THRESHOLD,
         step=0.05,
-        help="Messages with Spam probability ≥ this value are flagged as SPAM.",
+        help="Messages with Spam probability ≥ this value are flagged as SPAM. "
+             "See the Model Insights tab for the precision/recall trade-off.",
         key="spam_threshold_slider",
     )
 
@@ -149,12 +205,8 @@ with st.sidebar:
             "A small sample, so not a true accuracy. Wrong predictions are saved to `data/feedback.csv`."
         )
 
-    st.button(
-        ":material/delete: Clear Check History",
-        use_container_width=True,
-        key="clear_history_btn",
-        on_click=clear_history,
-    )
+    st.button(":material/delete: Clear Check History", use_container_width=True,
+              key="clear_history_btn", on_click=clear_history)
     st.caption("Built for AI Micro-Project")
 
 # ------------------------------------------------------------------ header & tabs
@@ -167,13 +219,15 @@ tab1, tab2, tab3 = st.tabs(
 
 # ------------------------------------------------------------------ TAB 1
 with tab1:
-    st.caption("Quick Examples (click to load and analyze instantly):")
-    c1, c2, c3 = st.columns(3)
-    c1.button(":material/warning: Spam Example", use_container_width=True,
-              on_click=example_clicked, args=(SPAM_EXAMPLES, 1))
-    c2.button(":material/check_circle: Safe Example", use_container_width=True,
-              on_click=example_clicked, args=(SAFE_EXAMPLES, 0))
-    c3.button(":material/cleaning_services: Clear", use_container_width=True, on_click=clear_clicked)
+    st.caption("Try an example (click a chip to load and analyze it):")
+    spam_map, safe_map = chip_labels("spam"), chip_labels("safe")
+    st.pills("Spam-like examples", list(spam_map), key="chip_spam", label_visibility="collapsed",
+             on_change=chip_clicked, args=("chip_spam", "spam"))
+    st.pills("Safe examples", list(safe_map), key="chip_safe", label_visibility="collapsed",
+             on_change=chip_clicked, args=("chip_safe", "safe"))
+    b1, b2, _ = st.columns([1, 1, 2])
+    b1.button(":material/shuffle: Shuffle examples", use_container_width=True, on_click=shuffle_chips)
+    b2.button(":material/cleaning_services: Clear", use_container_width=True, on_click=clear_clicked)
 
     st.text_area(
         "Type or paste a custom message:",
@@ -205,27 +259,27 @@ with tab1:
             )
 
         card = "metric-card" if is_spam else "metric-card metric-card-safe"
-        color = "#FBBF24" if is_spam else "#4ade80"
-        m1, m2, m3 = st.columns(3)
-        m1.markdown(kpi_card(card, "Verdict", "🚨 SPAM" if is_spam else "✅ SAFE", color), unsafe_allow_html=True)
-        m2.markdown(kpi_card(card, "Spam Probability", f"{spam_prob:.1f}%", color), unsafe_allow_html=True)
-        m3.markdown(kpi_card(card, "Safe Probability", f"{ham_prob:.1f}%"), unsafe_allow_html=True)
+        color = theme["spam_text"] if is_spam else theme["safe_text"]
+        g_color = theme["spam_bar"] if is_spam else theme["safe_bar"]
+        g_rgb = theme["spam_rgb"] if is_spam else theme["safe_rgb"]
 
-        st.markdown(
-            f"""
-            <div class="prob-bar-bg"><div class="prob-bar-fill" style="width: {spam_prob:.1f}%;"></div></div>
-            <div class="prob-labels"><span>Safe ({ham_prob:.1f}%)</span><span>Spam ({spam_prob:.1f}%)</span></div>
-            """,
+        g_col, k_col = st.columns([1, 2])
+        g_col.markdown(gauge_html(spam_prob, threshold(), g_color, g_rgb), unsafe_allow_html=True)
+        k_col.markdown(
+            '<div class="kpi-grid">'
+            + kpi_card(card, "Verdict", "🚨 SPAM" if is_spam else "✅ SAFE", color)
+            + kpi_card(card, "Spam Probability", f"{spam_prob:.1f}%", color)
+            + kpi_card(card, "Safe Probability", f"{ham_prob:.1f}%")
+            + "</div>",
             unsafe_allow_html=True,
         )
+        st.write("")
 
-        # Red-flag chips (heuristics only, not model inputs)
         if res["flags"]:
             chips = "".join(f'<span class="flag-chip">{f}</span>' for f in res["flags"])
             st.markdown(f"**Red flags spotted**<br>{chips}", unsafe_allow_html=True)
             st.caption("Quick heuristics for context; they don't change the model's score.")
 
-        # Feedback
         f1_, f2_, f3_ = st.columns([1.4, 1, 1])
         f1_.caption("Was this prediction accurate?")
         if not res["rated"]:
@@ -234,7 +288,6 @@ with tab1:
         else:
             f2_.caption("Thanks for the feedback!")
 
-        # Explanation
         scores = res["word_scores"]
         if not scores:
             st.info(
@@ -253,25 +306,40 @@ with tab1:
                     st.markdown(f"🚨 **Spam triggers found:** {', '.join(spam_terms)}")
                 if safe_terms:
                     st.markdown(f"✅ **Safe words found:** {', '.join(safe_terms)}")
-                show_fig(contribution_chart(scores, config.TOP_CHART_WORDS))
+                show_fig(contribution_chart(scores, theme, config.TOP_CHART_WORDS))
                 st.caption("Contribution = the term's TF-IDF weight in this message × its spam log-ratio.")
 
 # ------------------------------------------------------------------ TAB 2
 with tab2:
     st.subheader(f"Model Evaluation (on {metrics['test_size']:,} unseen test messages)")
     mc = st.columns(4)
-    mc[0].markdown(kpi_card("metric-card", "Accuracy", f"{metrics['accuracy']:.2f}%", "#FBBF24"), unsafe_allow_html=True)
+    mc[0].markdown(kpi_card("metric-card", "Accuracy", f"{metrics['accuracy']:.2f}%", theme["spam_text"]), unsafe_allow_html=True)
     mc[1].markdown(kpi_card("metric-card", "Precision", f"{metrics['precision']:.2f}%"), unsafe_allow_html=True)
     mc[2].markdown(kpi_card("metric-card", "Recall", f"{metrics['recall']:.2f}%"), unsafe_allow_html=True)
-    mc[3].markdown(kpi_card("metric-card", "F1-Score", f"{metrics['f1']:.2f}%", "#4ade80"), unsafe_allow_html=True)
+    mc[3].markdown(kpi_card("metric-card", "F1-Score", f"{metrics['f1']:.2f}%", theme["safe_text"]), unsafe_allow_html=True)
 
+    st.divider()
+    st.subheader("Threshold tuning")
+    cur = threshold()
+    p_, r_, f_ = metrics_at(metrics["y_test"], metrics["test_probs"], cur)
+    tc = st.columns(3)
+    tc[0].markdown(kpi_card("metric-card", f"Precision @ {cur:.0%}", fmt_pct(p_)), unsafe_allow_html=True)
+    tc[1].markdown(kpi_card("metric-card", f"Recall @ {cur:.0%}", fmt_pct(r_)), unsafe_allow_html=True)
+    tc[2].markdown(kpi_card("metric-card", f"F1 @ {cur:.0%}", fmt_pct(f_)), unsafe_allow_html=True)
     st.write("")
-    show_fig(confusion_matrix_chart(metrics["cm"]))
+    show_fig(threshold_chart(threshold_curve(metrics["y_test"], metrics["test_probs"]), cur, theme))
+    st.caption(
+        "Raising the threshold flags fewer messages: precision (flagged messages that really are spam) "
+        "tends to rise while recall (spam that gets caught) falls. Move the sidebar slider to see the dotted line move."
+    )
+
+    st.divider()
+    show_fig(confusion_matrix_chart(metrics["cm"], theme))
 
     st.divider()
     st.subheader("Top Influential Words Learned by the Model")
     words, weights = top_spam_terms(bundle.model, bundle.vectorizer, config.TOP_GLOBAL_TERMS)
-    show_fig(top_terms_chart(words, weights))
+    show_fig(top_terms_chart(words, weights, theme))
 
 # ------------------------------------------------------------------ TAB 3
 with tab3:
